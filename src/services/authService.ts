@@ -1,6 +1,6 @@
 import apiClient from "./apiClient"
 
-export interface User {
+export interface Data {
   id: number
   name: string
   email: string
@@ -8,13 +8,13 @@ export interface User {
 }
 
 export interface LoginResponse {
-  access_token: string
-  user: User
+  token: string
+  data: Data
 }
 
 export interface RegisterResponse {
   token: string
-  user: User
+  data: Data
 }
 
 export const AuthService = {

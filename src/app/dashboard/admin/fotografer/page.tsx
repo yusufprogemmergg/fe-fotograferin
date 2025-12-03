@@ -1,311 +1,268 @@
 "use client";
 
-import { useEffect, useState, ChangeEvent, FormEvent } from "react";
+import { useEffect, useState } from "react";
 import axios from "axios";
-import Image from "next/image";
 import Cookies from "js-cookie";
-
-interface City {
-  id: number;
-  province: string;
-  name: string;
-  created_at: string;
-  updated_at: string;
-}
-
-interface Photographer {
-  id: number;
-  name: string;
-  phone: string;
-  email: string;
-  bio: string;
-  photo_url: string;
-  category: string;
-  status: string;
-  price_type: string;
-  city_name: string;
-  price_per_hour: number;
-  city: City;
-}
+import CustomAlert from "@/src/components/ui/CustomAlert";
+import useAlert from "@/src/hooks/useAlert";
+import PhotographerForm from "@/src/components/dashboard/admin/fotografer/form-add";
+import FilterSearchBar from "@/src/components/dashboard/admin/fotografer/search-filter";
+import PhotographersTable from "@/src/components/dashboard/admin/fotografer/table";
+import DeleteConfirmationModal from "@/src/components/dashboard/admin/fotografer/dellete";
+import { Photographer, TypeFG, Package } from "@/src/types/fotografer";
 
 export default function PhotographersPage() {
   const [photographers, setPhotographers] = useState<Photographer[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const { alert, showAlert, hideAlert } = useAlert();
 
-  const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState({
-    name: "",
-    phone: "",
-    email: "",
-    bio: "",
-    city_id: "",
-    category: "",
-    price_type: "",
-    price_per_hour: "",
-  });
+  // Form states
+  const [showForm, setShowForm] = useState(false);
+  const [editingPhotographer, setEditingPhotographer] = useState<Photographer | null>(null);
 
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  // Data states
+  const [types, setTypes] = useState<TypeFG[]>([]);
+  const [packages, setPackages] = useState<Package[]>([]);
 
-  const [citySearch, setCitySearch] = useState("");
-  const [cityResults, setCityResults] = useState<City[]>([]);
-  const [cityLoading, setCityLoading] = useState(false);
+  // Filter states
+  const [searchKeyword, setSearchKeyword] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [packageFilter, setPackageFilter] = useState("");
+
+  // Delete modal
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletePhotographer, setDeletePhotographer] = useState<Photographer | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const token = Cookies.get("token");
   const BASE_URL = "https://unchangefully-unmusicianly-benson.ngrok-free.dev";
 
+  // ===== INITIAL DATA FETCH =====
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const res = await axios.get(`${BASE_URL}/api/photographers`, {
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "ngrok-skip-browser-warning": "1",
-          },
-        });
+        const [photographersRes, typesRes, packagesRes] = await Promise.all([
+          axios.get(`${BASE_URL}/api/photographers`, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "ngrok-skip-browser-warning": "1",
+            },
+          }),
+          axios.get(`${BASE_URL}/api/photographer-types`, {
+            headers: { 
+              Authorization: `Bearer ${token}`, 
+              "ngrok-skip-browser-warning": "1" 
+            },
+          }),
+          axios.get(`${BASE_URL}/api/packages`, {
+            headers: { 
+              Authorization: `Bearer ${token}`, 
+              "ngrok-skip-browser-warning": "1" 
+            },
+          })
+        ]);
 
-        const result = Array.isArray(res.data) ? res.data : res.data.data;
-        setPhotographers(result || []);
-      } catch {
-        setError("Gagal mengambil data fotografer");
+        setPhotographers(photographersRes.data.data);
+        setTypes(typesRes.data.data);
+        setPackages(packagesRes.data.data);
+      } catch (error) {
+        console.error("Gagal mengambil data:", error);
+        showAlert("error", "Gagal mengambil data fotografer");
       } finally {
         setLoading(false);
       }
     };
-
+    
     fetchData();
-  }, [token]);
+  }, []);
 
-  const fetchCities = async (keyword: string) => {
-    if (!keyword) {
-      setCityResults([]);
-      return;
-    }
+  // ===== FILTER PHOTOGRAPHERS =====
+  const filteredPhotographers = photographers.filter((p) => {
+    return (
+      (p.name.toLowerCase().includes(searchKeyword.toLowerCase()) ||
+        p.email.toLowerCase().includes(searchKeyword.toLowerCase())) &&
+      (statusFilter ? p.status === statusFilter : true) &&
+      (typeFilter ? p.type?.id.toString() === typeFilter : true) &&
+      (packageFilter ? p.package?.id.toString() === packageFilter : true)
+    );
+  });
 
-    setCityLoading(true);
-
+  // ===== FORM HANDLERS =====
+  const handleAddSubmit = async (formData: FormData) => {
     try {
-      const res = await axios.get(`${BASE_URL}/api/cities?search=${keyword}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "ngrok-skip-browser-warning": "1",
+      const res = await axios.post(`${BASE_URL}/api/photographers`, formData, {
+        headers: { 
+          Authorization: `Bearer ${token}`, 
+          "Content-Type": "multipart/form-data" 
         },
       });
+      
+      showAlert("success", `Berhasil menambah fotografer`);
+      setPhotographers([res.data.data, ...photographers]);
+      setShowForm(false);
+      return res.data;
+    } catch (error) {
+      console.error("Gagal menambah fotografer:", error);
+      showAlert("error", "Gagal menambah fotografer");
+      throw error;
+    }
+  };
 
-      setCityResults(Array.isArray(res.data) ? res.data : res.data.data);
-    } catch (err) {
-      console.log("Error fetch cities:", err);
+  const handleEditSubmit = async (formData: FormData) => {
+    if (!editingPhotographer) return;
+
+    try {
+      const res = await axios.put(`${BASE_URL}/api/photographers/${editingPhotographer.id}`, formData, {
+        headers: { 
+          Authorization: `Bearer ${token}`, 
+          "Content-Type": "multipart/form-data" 
+        },
+      });
+      
+      showAlert("success", `Berhasil update fotografer`);
+      setPhotographers(prev =>
+        prev.map(p => p.id === editingPhotographer.id ? res.data.data : p)
+      );
+      setEditingPhotographer(null);
+      return res.data;
+    } catch (error) {
+      console.error("Gagal update fotografer:", error);
+      showAlert("error", "Gagal update fotografer");
+      throw error;
+    }
+  };
+
+  const handleEdit = (photographer: Photographer) => {
+    setEditingPhotographer(photographer);
+  };
+
+  const handleCancelForm = () => {
+    setShowForm(false);
+    setEditingPhotographer(null);
+  };
+
+  const handleFormSuccess = () => {
+    setShowForm(false);
+    setEditingPhotographer(null);
+  };
+
+  // ===== DELETE HANDLER =====
+  const handleDeleteClick = (photographer: Photographer) => {
+    setDeletePhotographer(photographer);
+    setShowDeleteModal(true);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletePhotographer || !token) return;
+
+    setDeleting(true);
+    try {
+      await axios.delete(`${BASE_URL}/api/photographers/${deletePhotographer.id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      
+      showAlert("success", `Berhasil menghapus ${deletePhotographer.name}`);
+      setPhotographers(prev => prev.filter(p => p.id !== deletePhotographer.id));
+      setShowDeleteModal(false);
+    } catch (error) {
+      console.error("Gagal menghapus fotografer:", error);
+      showAlert("error", "Gagal menghapus fotografer");
     } finally {
-      setCityLoading(false);
+      setDeleting(false);
+      setDeletePhotographer(null);
     }
   };
 
-  useEffect(() => {
-    const delay = setTimeout(() => fetchCities(citySearch), 400);
-    return () => clearTimeout(delay);
-  }, [citySearch]);
-
-  const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    setForm({ ...form, [e.target.name]: e.target.value });
+  const handleCancelDelete = () => {
+    setShowDeleteModal(false);
+    setDeletePhotographer(null);
   };
 
-  const handleFile = (e: ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      setPhotoFile(e.target.files[0]);
-    }
-  };
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-
-    if (!photoFile) {
-      alert("Foto wajib diupload!");
-      return;
-    }
-
-    const fd = new FormData();
-    fd.append("name", form.name);
-    fd.append("phone", form.phone);
-    fd.append("email", form.email);
-    fd.append("bio", form.bio);
-    fd.append("photo_url", photoFile);
-    fd.append("city_id", form.city_id);
-    fd.append("category", form.category);
-    fd.append("price_type", form.price_type);
-    fd.append("price_per_hour", form.price_per_hour);
-
-    try {
-      await axios.post(`${BASE_URL}/api/photographers`, fd, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "multipart/form-data",
-        },
-      });
-
-      alert("Photographer berhasil ditambahkan");
-      setShowModal(false);
-      window.location.reload();
-    } catch (err) {
-      console.log(err);
-      alert("Gagal menambah photographer");
-    }
-  };
-
-  if (loading) return <p className="py-10 text-center">Loading...</p>;
-  if (error) return <p className="py-10 text-center text-red-500">{error}</p>;
+  if (loading) return <p className="py-10 text-center text-gray-800">Loading...</p>;
 
   return (
-    <div className="p-6 mx-auto max-w-7xl">
+    <div className="p-6 mx-auto space-y-6 text-gray-800 max-w-7xl">
+      {/* Custom Alert */}
+      <CustomAlert
+        type={alert.type}
+        message={alert.message}
+        show={alert.show}
+        onClose={hideAlert}
+        duration={3000}
+      />
 
-      {/* Title + Add Button */}
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-3xl font-bold">Daftar Fotografer</h1>
+      {/* HEADER & ADD BUTTON */}
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">Daftar Fotografer</h1>
         <button
-          onClick={() => setShowModal(true)}
-          className="px-4 py-2 text-white transition bg-blue-600 rounded-lg hover:bg-blue-700"
+          onClick={() => setShowForm(true)}
+          className="px-4 py-2 text-white bg-blue-500 rounded-lg shadow hover:bg-blue-600"
         >
-          + Add Photographer
+          + Tambah Fotografer
         </button>
       </div>
 
-      {/* TABLE */}
-      <div className="w-full bg-[#1E1E1E] text-white rounded-xl overflow-hidden">
-        <div className="grid grid-cols-6 py-4 px-6 bg-[#111] border-b border-gray-700 text-sm font-semibold">
-          <p>User</p>
-          <p>Category</p>
-          <p>Status</p>
-          <p>City</p>
-          <p>Price / Hour</p>
-          <p>Phone</p>
-        </div>
-
-        {photographers.map((p) => (
-          <div
-            key={p.id}
-            className="grid grid-cols-6 items-center px-6 py-5 border-b border-gray-700 hover:bg-[#2a2a2a] transition"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 overflow-hidden rounded-full">
-                <Image
-                  src={`${BASE_URL}${p.photo_url}`}
-                  width={40}
-                  height={40}
-                  alt={p.name}
-                  className="object-cover"
-                />
-              </div>
-              <span className="font-medium">{p.name}</span>
-            </div>
-
-            <p className="capitalize">{p.category}</p>
-
-            <p>
-              <span
-                className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                  p.status === "available"
-                    ? "bg-green-300 text-green-800"
-                    : p.status === "busy"
-                    ? "bg-red-300 text-red-800"
-                    : "bg-gray-300 text-gray-800"
-                }`}
-              >
-                {p.status}
-              </span>
-            </p>
-
-            <p>{p.city_name}</p>
-
-            <p>Rp {p.price_per_hour.toLocaleString("id-ID")}</p>
-
-            <p>{p.phone}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* MODAL */}
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center transition-all duration-300 bg-black/70 backdrop-blur-sm">
-          <div className="w-[500px] bg-white text-black p-6 rounded-xl shadow-xl">
-
-            <h2 className="mb-4 text-xl font-bold">Tambah Photographer</h2>
-
-            <form onSubmit={handleSubmit} className="space-y-3">
-
-              <input type="text" name="name" placeholder="Name"
-                className="w-full p-2 border rounded" onChange={handleChange} />
-
-              <input type="text" name="phone" placeholder="Phone"
-                className="w-full p-2 border rounded" onChange={handleChange} />
-
-              <input type="email" name="email" placeholder="Email"
-                className="w-full p-2 border rounded" onChange={handleChange} />
-
-              <textarea name="bio" placeholder="Bio"
-                className="w-full p-2 border rounded" onChange={handleChange} />
-
-              <input type="file" accept="image/*"
-                className="w-full p-2 border rounded" onChange={handleFile} />
-
-              {/* City Search */}
-              <div className="relative">
-                <input
-                  type="text"
-                  placeholder="Cari kota..."
-                  value={citySearch}
-                  onChange={(e) => setCitySearch(e.target.value)}
-                  className="w-full p-2 border rounded"
-                />
-
-                {cityLoading && (
-                  <p className="mt-1 text-sm text-gray-500">Loading...</p>
-                )}
-
-                {cityResults.length > 0 && (
-                  <div className="absolute left-0 right-0 z-20 overflow-y-auto bg-white border rounded shadow max-h-60">
-                    {cityResults.map((city) => (
-                      <div
-                        key={city.id}
-                        className="p-2 cursor-pointer hover:bg-gray-200"
-                        onClick={() => {
-                          setForm({ ...form, city_id: city.id.toString() });
-                          setCitySearch(city.name);
-                          setCityResults([]);
-                        }}
-                      >
-                        <p className="font-medium">{city.name}</p>
-                        <p className="text-xs text-gray-500">{city.province}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <input type="text" name="category" placeholder="Category"
-                className="w-full p-2 border rounded" onChange={handleChange} />
-
-              <input type="text" name="price_type" placeholder="Price Type"
-                className="w-full p-2 border rounded" onChange={handleChange} />
-
-              <input type="number" name="price_per_hour" placeholder="Price per hour"
-                className="w-full p-2 border rounded" onChange={handleChange} />
-
-              <div className="flex justify-end gap-3 mt-4">
-                <button type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-white bg-gray-400 rounded-lg">
-                  Cancel
-                </button>
-
-                <button type="submit"
-                  className="px-4 py-2 text-white bg-blue-600 rounded-lg">
-                  Submit
-                </button>
-              </div>
-
-            </form>
-          </div>
-        </div>
+      {/* ADD FORM */}
+      {showForm && !editingPhotographer && (
+        <PhotographerForm
+          mode="add"
+          types={types}
+          packages={packages}
+          token={token || ""}
+          BASE_URL={BASE_URL}
+          onSubmit={handleAddSubmit}
+          onCancel={handleCancelForm}
+          onSuccess={handleFormSuccess}
+        />
       )}
+
+      {/* EDIT FORM */}
+      {editingPhotographer && (
+        <PhotographerForm
+          mode="edit"
+          initialData={editingPhotographer}
+          types={types}
+          packages={packages}
+          token={token || ""}
+          BASE_URL={BASE_URL}
+          onSubmit={handleEditSubmit}
+          onCancel={handleCancelForm}
+          onSuccess={handleFormSuccess}
+        />
+      )}
+
+      {/* DELETE MODAL */}
+      <DeleteConfirmationModal
+        isOpen={showDeleteModal}
+        photographer={deletePhotographer}
+        onConfirm={handleConfirmDelete}
+        onCancel={handleCancelDelete}
+        loading={deleting}
+      />
+
+      {/* SEARCH & FILTER */}
+      <FilterSearchBar
+        searchKeyword={searchKeyword}
+        onSearchChange={setSearchKeyword}
+        statusFilter={statusFilter}
+        onStatusFilterChange={setStatusFilter}
+        typeFilter={typeFilter}
+        onTypeFilterChange={setTypeFilter}
+        packageFilter={packageFilter}
+        onPackageFilterChange={setPackageFilter}
+        types={types}
+        packages={packages}
+      />
+
+      {/* TABLE */}
+      <PhotographersTable
+        photographers={filteredPhotographers}
+        onEdit={handleEdit}
+        onDelete={handleDeleteClick}
+        BASE_URL={BASE_URL}
+        itemsPerPage={10}
+      />
     </div>
   );
 }
